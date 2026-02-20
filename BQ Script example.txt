@@ -1,0 +1,81 @@
+BEGIN
+
+declare clientids ARRAY<STRING>;
+-- DECLARE start_date DATE;
+declare ex_query STRING;
+declare ex_query1 STRING;
+declare ex_query2 STRING;
+declare PRACTICE_DATA_query STRING;
+declare ex_query3 STRING;
+declare i INT64;
+declare get_clientid STRING;
+DECLARE yesterday DATE;
+declare Current_D DATE;
+-- SET clientid_list = [
+--   '114245'
+-- ];
+ 
+-- set start_date= '2025-06-10';
+-- set get_clientid = """ SELECT * FROM EXTERNAL_QUERY( "project_name.region_name.Database", "SELECT ARRAY_AGG(distinct clientid) as clientid FROM qc.qcproductivity WHERE productivityfor IN (0,1) AND workitemtypeid = 2 ;")""";
+ 
+-- execute immediate get_clientid into clientid_list;
+
+-- SET i = 0;
+set Current_D = start_date;
+set clientids = clientid_list;
+SET yesterday = DATE_SUB(Current_D, INTERVAL 1 DAY);
+
+ 
+ 
+SET i=0;
+ LOOP
+  SET i=i+1;
+  IF i>ARRAY_LENGTH(clientid_list) THEN
+    LEAVE;
+  END IF;
+ 
+  set ex_query= "WHERE practiceid = '"||clientid_list[ORDINAL(i)]||"'";
+  set ex_query1= "AND clientid = '"||clientid_list[ORDINAL(i)]||"'";
+  set ex_query2="qpathways-prod.us.RCM_quality_check";
+  set ex_query3= "SELECT clientid,workdate,totalproduction FROM qc.qcproductivity WHERE productivityfor IN (0,1) "||ex_query1||" AND workitemtypeid = 2 AND workdate = '"||CAST(yesterday AS STRING)||"'";
+ 
+ set PRACTICE_DATA_query = 'INSERT INTO qinsights.RCM_QualityAudit.rcm_practicedata(workdate,division,practicename,clientid,totalproduction) WITH PRACTICE_DATA AS ( SELECT q.workdate, p.division, p.practicename, p.clientid, q.totalproduction FROM ( SELECT division, practicename, practiceid AS clientid FROM EXTERNAL_QUERY( "'||ex_query2||'", " SELECT division, practicename, practiceid FROM qc.practice_speciality '||ex_query||'" ) ) AS p JOIN ( SELECT clientid, workdate, SUM(totalproduction) AS totalproduction FROM EXTERNAL_QUERY( "'||ex_query2||'", "'||ex_query3||'" ) GROUP BY clientid, workdate ) AS q ON p.clientid = q.clientid ) SELECT pd.* FROM PRACTICE_DATA pd';
+ 
+ select PRACTICE_DATA_query;
+  execute immediate PRACTICE_DATA_query;
+ 
+ 
+  UPDATE `qinsights.RCM_QualityAudit.rcm_practicedata`
+  SET errorbyqc = (
+    SELECT SAFE_CAST(SAFE_DIVIDE(SUM(errorbyqc), 30) AS NUMERIC)
+    FROM `qinsights.RCM_QualityAudit.rcm_practicedata`
+    WHERE CAST(workdate AS DATE) BETWEEN DATE_SUB(start_date, INTERVAL 30 DAY)
+      AND DATE_SUB(start_date, INTERVAL 1 DAY) AND clientid = clientids[ORDINAL(i)] 
+  )
+  WHERE CAST(workdate AS DATE) = yesterday
+    AND errorbyqc IS NULL AND clientid = clientid_list[ORDINAL(i)];
+ 
+  UPDATE `qinsights.RCM_QualityAudit.rcm_practicedata`
+  SET denied_claim_count = (
+    SELECT SAFE_CAST(SAFE_DIVIDE(SUM(denied_claim_count), 30) AS NUMERIC)
+    FROM `qinsights.RCM_QualityAudit.rcm_practicedata`
+    WHERE CAST(workdate AS DATE) BETWEEN DATE_SUB(start_date, INTERVAL 30 DAY)
+      AND DATE_SUB(start_date, INTERVAL 1 DAY) AND clientid = clientids[ORDINAL(i)] 
+  )
+  WHERE CAST(workdate AS DATE) = yesterday
+    AND denied_claim_count IS NULL AND clientid = clientid_list[ORDINAL(i)];
+ 
+  UPDATE `qinsights.RCM_QualityAudit.rcm_practicedata`
+  SET rejection_claim_count = (
+    SELECT SAFE_CAST(SAFE_DIVIDE(SUM(rejection_claim_count), 30) AS NUMERIC)
+    FROM `qinsights.RCM_QualityAudit.rcm_practicedata`
+    WHERE CAST(workdate AS DATE) BETWEEN DATE_SUB(start_date, INTERVAL 30 DAY)
+      AND DATE_SUB(start_date, INTERVAL 1 DAY) AND clientid = clientids[ORDINAL(i)] 
+  )
+  WHERE CAST(workdate AS DATE) = yesterday
+    AND rejection_claim_count IS NULL AND clientid = clientid_list[ORDINAL(i)];
+ 
+ 
+  END LOOP;
+ 
+END
